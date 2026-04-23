@@ -1,0 +1,7 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: cilium-repro
+  labels:
+    # Let Cilium identity namespace labels apply; nothing special here.
+    name: cilium-repro

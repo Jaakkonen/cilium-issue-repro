@@ -1,0 +1,51 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: client
+  namespace: cilium-repro
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: client
+  template:
+    metadata:
+      labels:
+        app: client
+    spec:
+      # Server is spread across nodes (topologySpreadConstraints), so at
+      # least two of the three replicas are on different nodes than the
+      # client. Each request load-balances across backends, exercising
+      # cross-node upstream connections frequently.
+      #
+      # Pin the client to a worker so at least one server replica (on the
+      # control-plane node) is always reached cross-node via cilium-envoy.
+      nodeSelector:
+        node-role.kubernetes.io/control-plane: ""
+      tolerations:
+        - key: node-role.kubernetes.io/control-plane
+          operator: Exists
+          effect: NoSchedule
+      containers:
+        - name: sweep
+          image: curlimages/curl:8.11.1
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              # Sweep /path0../path9 through the merged L7 filter chain
+              # and report each status. Paths are deliberately plain so
+              # the bisection shows whether the bug is count-based (all
+              # fail) or index-based (specific paths fail).
+              while true; do
+                for i in 0 1 2 3 4 5 6 7 8 9; do
+                  code=$(curl -s -o /dev/null -w '%{http_code}' \
+                          --http1.1 --max-time 15 \
+                          -H 'Connection: close' \
+                          "http://server/path${i}")
+                  [ -z "$code" ] && code="ERR"
+                  ts=$(date -u +%H:%M:%S)
+                  printf '[%s] GET /path%d -> %s\n' "$ts" "$i" "$code"
+                done
+                echo "---"
+                sleep 5
+              done

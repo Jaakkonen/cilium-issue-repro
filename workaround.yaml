@@ -1,0 +1,22 @@
+apiVersion: cilium.io/v2
+kind: CiliumClusterwideNetworkPolicy
+metadata:
+  name: cilium-envoy-reply-workaround
+spec:
+  description: |
+    Allow the server pod's TCP SYN,ACK back to the node's cilium_host IP
+    on ephemeral ports. This is the reply leg of cilium-envoy's upstream
+    proxy connection; it is classified as "host" ingress and, with the
+    host firewall enabled and no rule covering it, falls through to
+    default-deny. Applying this policy clears 503/timeouts caused by the
+    L7 reply-drop bug without giving up L7 HTTP enforcement on the real
+    ingress policies.
+  nodeSelector: {}
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: cilium-repro
+            k8s:app: server
+      toPorts:
+        - ports:
+            - {port: "32768", endPort: 65535, protocol: TCP}

@@ -1,0 +1,186 @@
+# L7 HTTP CNPs on the server pod from multiple source identities. The bug
+# also fires with a single L7 CNP in this setup, but a stack of them makes
+# the failure 100% instead of intermittent (which is why this form ships
+# with the repro).
+#
+# Paths are generic /path0../path9 on purpose — the bug is not about a
+# specific path pattern.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: server-ingress-from-client
+  namespace: cilium-repro
+spec:
+  endpointSelector:
+    matchLabels:
+      app: server
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            app: client
+      toPorts:
+        - ports:
+            - port: "80"
+              protocol: TCP
+          rules:
+            http:
+              - {method: "GET", path: "/path0"}
+              - {method: "GET", path: "/path1"}
+              - {method: "GET", path: "/path2"}
+              - {method: "GET", path: "/path3"}
+              - {method: "GET", path: "/path4"}
+              - {method: "GET", path: "/path5"}
+              - {method: "GET", path: "/path6"}
+              - {method: "GET", path: "/path7"}
+              - {method: "GET", path: "/path8"}
+              - {method: "GET", path: "/path9"}
+---
+# Additional L7 ingress CNPs selecting the same server pod from other
+# (non-existent) source identities. They force cilium-envoy to merge
+# multiple HTTP filter configs for port 80. The `fromEndpoints` selectors
+# don't resolve to any pod in this namespace — what matters is just that
+# the rules are compiled into the same filter chain.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata: {name: server-ingress-extra-1, namespace: cilium-repro}
+spec:
+  endpointSelector: {matchLabels: {app: server}}
+  ingress:
+    - fromEndpoints: [{matchLabels: {app: extra-1}}]
+      toPorts:
+        - ports: [{port: "80", protocol: TCP}]
+          rules: {http: [{method: "GET", path: "/path1"}]}
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata: {name: server-ingress-extra-2, namespace: cilium-repro}
+spec:
+  endpointSelector: {matchLabels: {app: server}}
+  ingress:
+    - fromEndpoints: [{matchLabels: {app: extra-2}}]
+      toPorts:
+        - ports: [{port: "80", protocol: TCP}]
+          rules: {http: [{method: "GET", path: "/path2"}]}
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata: {name: server-ingress-extra-3, namespace: cilium-repro}
+spec:
+  endpointSelector: {matchLabels: {app: server}}
+  ingress:
+    - fromEndpoints: [{matchLabels: {app: extra-3}}]
+      toPorts:
+        - ports: [{port: "80", protocol: TCP}]
+          rules: {http: [{method: "GET", path: "/path3"}]}
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata: {name: server-ingress-extra-4, namespace: cilium-repro}
+spec:
+  endpointSelector: {matchLabels: {app: server}}
+  ingress:
+    - fromEndpoints: [{matchLabels: {app: extra-4}}]
+      toPorts:
+        - ports: [{port: "80", protocol: TCP}]
+          rules: {http: [{method: "GET", path: "/path4"}]}
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata: {name: server-ingress-extra-5, namespace: cilium-repro}
+spec:
+  endpointSelector: {matchLabels: {app: server}}
+  ingress:
+    - fromEndpoints: [{matchLabels: {app: extra-5}}]
+      toPorts:
+        - ports: [{port: "80", protocol: TCP}]
+          rules: {http: [{method: "GET", path: "/path5"}]}
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata: {name: server-ingress-extra-6, namespace: cilium-repro}
+spec:
+  endpointSelector: {matchLabels: {app: server}}
+  ingress:
+    - fromEndpoints: [{matchLabels: {app: extra-6}}]
+      toPorts:
+        - ports: [{port: "80", protocol: TCP}]
+          rules: {http: [{method: "GET", path: "/path6"}]}
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata: {name: server-ingress-extra-7, namespace: cilium-repro}
+spec:
+  endpointSelector: {matchLabels: {app: server}}
+  ingress:
+    - fromEndpoints: [{matchLabels: {app: extra-7}}]
+      toPorts:
+        - ports: [{port: "80", protocol: TCP}]
+          rules: {http: [{method: "GET", path: "/path7"}]}
+---
+# CoreDNS ingress (only needed on clusters where kube-dns has a
+# default-deny ingress posture — harmless elsewhere).
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: coredns-ingress-from-cilium-repro-client
+  namespace: kube-system
+spec:
+  endpointSelector:
+    matchLabels:
+      k8s-app: kube-dns
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            app: client
+            io.kubernetes.pod.namespace: cilium-repro
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: UDP
+            - port: "53"
+              protocol: TCP
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: client-egress-to-server
+  namespace: cilium-repro
+spec:
+  endpointSelector:
+    matchLabels:
+      app: client
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s-app: kube-dns
+            io.kubernetes.pod.namespace: kube-system
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: UDP
+            - port: "53"
+              protocol: TCP
+          rules:
+            dns:
+              - matchPattern: "*"
+    - toEndpoints:
+        - matchLabels:
+            app: server
+      toPorts:
+        - ports:
+            - port: "80"
+              protocol: TCP
+          # Mirrors the server-ingress-from-client path set.
+          rules:
+            http:
+              - {method: "GET", path: "/path0"}
+              - {method: "GET", path: "/path1"}
+              - {method: "GET", path: "/path2"}
+              - {method: "GET", path: "/path3"}
+              - {method: "GET", path: "/path4"}
+              - {method: "GET", path: "/path5"}
+              - {method: "GET", path: "/path6"}
+              - {method: "GET", path: "/path7"}
+              - {method: "GET", path: "/path8"}
+              - {method: "GET", path: "/path9"}
+          # To confirm the bug is L7-specific, comment out `rules:` above.

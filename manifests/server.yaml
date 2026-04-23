@@ -1,0 +1,72 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: server
+  namespace: cilium-repro
+spec:
+  selector:
+    app: server
+  ports:
+    - name: http
+      port: 80
+      targetPort: 80
+      protocol: TCP
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: server
+  namespace: cilium-repro
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: server
+  template:
+    metadata:
+      labels:
+        app: server
+    spec:
+      # Spread replicas across nodes so Envoy has multiple upstream
+      # backends (mirrors a real multi-replica Deployment).
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector:
+            matchLabels:
+              app: server
+      # On 2-node Talos clusters (1 cp + 1 worker) the CP carries
+      # node-role.kubernetes.io/control-plane:NoSchedule. Tolerate it so
+      # topologySpreadConstraints can actually spread the 3 replicas
+      # across both nodes.
+      tolerations:
+        - key: node-role.kubernetes.io/control-plane
+          operator: Exists
+          effect: NoSchedule
+      containers:
+        - name: nginx
+          image: nginx:1.27-alpine
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              cat > /etc/nginx/conf.d/default.conf <<'EOF'
+              server {
+                listen 80 default_server;
+                # Disable keepalive so Envoy's upstream connection tears
+                # down after each response, forcing a fresh upstream TCP
+                # (and a fresh SYN/ACK reply path) on the next request.
+                keepalive_timeout 0;
+                server_tokens off;
+                # Respond "ok\n" to every path regardless of method so
+                # the sweeping client gets a clean 200 on every request
+                # that actually reaches us via cilium-envoy's upstream.
+                location / {
+                  return 200 'ok\n';
+                  add_header Content-Type text/plain;
+                }
+              }
+              EOF
+              exec nginx -g 'daemon off;'
+          ports:
+            - containerPort: 80
